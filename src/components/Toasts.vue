@@ -50,7 +50,7 @@ import Close from "@icons/Close.vue";
       </div>
       <div class="absolute bottom-0 left-0 w-full h-1 bg-from/20">
         <div
-          class="w-0 h-full animate-progress"
+          class="w-full h-full origin-left animate-progress"
           :style="{
             backgroundColor:
               'verde' == toast.type

@@ -42,8 +42,8 @@ export default {
           "100%": { strokeDasharray: "89, 200", strokeDashoffset: "-124" },
         },
         progress: {
-          "0%": { width: "100%" },
-          "100%": { width: "0%" },
+          "0%": { transform: "scaleX(1)" },
+          "100%": { transform: "scaleX(0)" },
         },
         rotate: {
           "100%": { transform: "rotate(360deg)" },

@@ -25,6 +25,7 @@ const isDui = parameters.get("surface") === "screen";
 const mode = ref("loading");
 const session = ref(null);
 const occupied = ref(false);
+const unavailable = ref(false);
 const name = ref("Autoatendimento");
 const subtitle = ref("Escolha seus produtos e faça sua compra.");
 const items = ref({});
@@ -42,10 +43,12 @@ const { visible: bootVisible, settle: settleBoot } = useDelayedFlag(booting);
 const activeTransfer = ref(null);
 const viewKey = computed(() =>
   mode.value === "idle"
-    ? `idle:${occupied.value ? "occupied" : session.value ? "session" : "available"}`
+    ? `idle:${unavailable.value ? "unavailable" : occupied.value ? "occupied" : session.value ? "session" : "available"}`
     : mode.value,
 );
 const receipt = ref(null);
+const receiptRemaining = ref(0);
+const receiptDuration = ref(15);
 const quote = ref(null);
 const maxItems = ref(30);
 const maxAmount = ref(10);
@@ -57,10 +60,13 @@ const transferLimit = ref(100);
 const transferAmounts = ref({});
 const defaultPrices = ref({});
 const priceDrafts = ref({});
+const managementTab = ref("stock");
+const pricePresets = [-15, -5, 0, 5, 15];
 const search = ref("");
 const category = ref("all");
 const productList = ref(null);
 let receiptTimer;
+let receiptTicker;
 let viewRevision = 0;
 const currency = new Intl.NumberFormat("pt-BR", {
   style: "currency",
@@ -104,6 +110,16 @@ const categories = computed(() => {
 const filteredProducts = computed(() =>
   filterProducts(products.value, search.value, category.value),
 );
+const changedPrices = computed(
+  () =>
+    products.value.filter(
+      (product) =>
+        (priceDrafts.value[product.Item] ?? product.Price) !== product.Price,
+    ).length,
+);
+watch(managementTab, () => productList.value?.scrollTo({ top: 0 }), {
+  flush: "post",
+});
 watch([search, category], () => productList.value?.scrollTo({ top: 0 }), {
   flush: "post",
 });
@@ -133,7 +149,10 @@ const validSelection = computed(
 
 function clearTimer() {
   clearTimeout(receiptTimer);
+  clearInterval(receiptTicker);
   receiptTimer = undefined;
+  receiptTicker = undefined;
+  receiptRemaining.value = 0;
 }
 function catalog(payload) {
   items.value = payload.Items ?? {};
@@ -179,6 +198,7 @@ useNuiEvent("Idle", async (payload) => {
   clearTimer();
   session.value = null;
   occupied.value = payload?.Occupied === true;
+  unavailable.value = payload?.Unavailable === true;
   name.value = payload?.Name || "Autoatendimento";
   subtitle.value = payload?.Subtitle || "Escolha seus produtos aqui.";
   mode.value = "idle";
@@ -211,6 +231,7 @@ useNuiEvent("Open", async (payload) => {
   }
   session.value = payload.Session;
   occupied.value = false;
+  unavailable.value = false;
   name.value = payload.Name || "Autoatendimento";
   subtitle.value = payload.Subtitle || "Escolha seus produtos aqui.";
   catalog(payload);
@@ -219,6 +240,7 @@ useNuiEvent("Open", async (payload) => {
   cart.value = {};
   transferAmounts.value = {};
   priceDrafts.value = {};
+  managementTab.value = "stock";
   clearFilters();
   error.value = "";
   receipt.value = null;
@@ -300,15 +322,26 @@ async function purchase() {
     await settlePending();
     if (session.value !== token) return;
     if (result) {
+      clearTimer();
       receipt.value = result;
       cart.value = {};
+      receiptDuration.value = Math.max(1, Number(result.CloseAfter) || 15);
+      receiptRemaining.value = receiptDuration.value;
+      const deadline = Date.now() + receiptDuration.value * 1000;
       mode.value = "success";
-      receiptTimer = setTimeout(
-        () => {
-          if (session.value === token) close();
-        },
-        (result.CloseAfter || 15) * 1000,
-      );
+      receiptTicker = setInterval(() => {
+        if (session.value === token)
+          receiptRemaining.value = Math.max(
+            0,
+            Math.ceil((deadline - Date.now()) / 1000),
+          );
+      }, 1000);
+      receiptTimer = setTimeout(() => {
+        if (session.value === token) {
+          clearTimer();
+          close();
+        }
+      }, receiptDuration.value * 1000);
     }
   } catch {
     if (session.value === token) {
@@ -363,6 +396,15 @@ function changePrice(product, value) {
   priceDrafts.value[product.Item] = Math.max(
     product.MinPrice,
     Math.min(product.MaxPrice, Math.round(Number(value))),
+  );
+}
+function pricePreset(product, percent) {
+  return Math.max(
+    product.MinPrice,
+    Math.min(
+      product.MaxPrice,
+      Math.round(product.DefaultPrice * (1 + percent / 100)),
+    ),
   );
 }
 async function savePrice(product) {
@@ -439,7 +481,7 @@ onBeforeUnmount(() => {
       }"
       :data-state="mode"
     >
-      <Toasts />
+      <Toasts :compact="mode === 'stock'" />
       <header class="kiosk-header"
         ><div class="brand-symbol"><ShoppingBagCheck /></div
         ><div class="brand-copy"
@@ -457,53 +499,80 @@ onBeforeUnmount(() => {
           <div
             v-if="mode === 'idle'"
             class="standby"
-            :class="{ 'is-occupied': occupied }"
+            :class="{ 'is-occupied': occupied || unavailable }"
           >
             <div class="standby-copy">
               <span class="standby-status"
                 ><span></span
                 >{{
-                  occupied
-                    ? "ATENDIMENTO EM ANDAMENTO"
-                    : "BEM-VINDO AO AUTOATENDIMENTO"
+                  unavailable
+                    ? "ATENDIMENTO PRESENCIAL"
+                    : occupied
+                      ? "ATENDIMENTO EM ANDAMENTO"
+                      : "BEM-VINDO AO AUTOATENDIMENTO"
                 }}</span
               >
               <h1
-                >{{ occupied ? "Em uso." : "Faça sua" }}<br /><span>{{
-                  occupied ? "Já voltamos." : "compra."
+                >{{
+                  unavailable
+                    ? "Nossa equipe"
+                    : occupied
+                      ? "Em uso."
+                      : "Faça sua"
+                }}<br /><span>{{
+                  unavailable
+                    ? "te atende."
+                    : occupied
+                      ? "Já voltamos."
+                      : "compra."
                 }}</span></h1
               >
               <p>{{
-                occupied ? "Aguarde a pessoa concluir o atendimento." : subtitle
+                unavailable
+                  ? "Há funcionários em serviço para ajudar você."
+                  : occupied
+                    ? "Aguarde a pessoa concluir o atendimento."
+                    : subtitle
               }}</p>
             </div>
             <div class="standby-art" aria-hidden="true">
               <div class="standby-emblem"
-                ><Refresh v-if="occupied" /><ShoppingBagCheck v-else
+                ><Refresh v-if="occupied && !unavailable" /><ShoppingBagCheck
+                  v-else
               /></div>
             </div>
             <div class="standby-actions">
               <Button
-                v-if="session && !occupied"
+                v-if="session && !occupied && !unavailable"
                 class="confirm-button"
                 @click="mode = 'catalog'"
                 >Iniciar atendimento</Button
               >
               <div v-else class="standby-instruction">
                 <strong>{{
-                  occupied ? "Aguarde a liberação" : "Interaja para começar"
+                  unavailable
+                    ? "Procure um funcionário"
+                    : occupied
+                      ? "Aguarde a liberação"
+                      : "Interaja para começar"
                 }}</strong>
                 <p>{{
-                  occupied
-                    ? "Este totem atende uma pessoa por vez."
-                    : "Escolha “Usar totem” na interação."
+                  unavailable
+                    ? "O autoatendimento volta quando a equipe sair de serviço."
+                    : occupied
+                      ? "Este totem atende uma pessoa por vez."
+                      : "Escolha “Usar totem” na interação."
                 }}</p>
               </div>
               <button v-if="session" class="standby-cancel" @click="close"
                 >Cancelar atendimento</button
               >
             </div>
-            <ol class="standby-steps" aria-label="Etapas da compra">
+            <ol
+              v-if="!unavailable"
+              class="standby-steps"
+              aria-label="Etapas da compra"
+            >
               <li><span>01</span><strong>Escolha</strong></li>
               <li><span>02</span><strong>Revise</strong></li>
               <li><span>03</span><strong>Confirme</strong></li>
@@ -515,17 +584,13 @@ onBeforeUnmount(() => {
               ><strong>01 · Catálogo</strong><span>02 · Revisão</span
               ><span>03 · Finalização</span></div
             >
-            <div class="menu-intro"
-              ><span class="eyebrow">CATÁLOGO</span
-              ><h1>Escolha seus produtos</h1
-              ><p>Ajuste as quantidades e avance para revisar.</p></div
+            <div class="menu-intro menu-intro--compact"
+              ><h1>Escolha seus produtos</h1></div
             >
             <CatalogFilters
               v-model:search="search"
               v-model:category="category"
               :categories="categories"
-              :count="filteredProducts.length"
-              :total="products.length"
               :disabled="pending"
               @focus-search="focusSearch"
             />
@@ -586,26 +651,32 @@ onBeforeUnmount(() => {
                 ></div
               >
             </div>
-            <footer class="order-footer"
-              ><div class="order-caption"
-                ><span>SUA SELEÇÃO</span
-                ><button :disabled="pending || !count" @click="reset"
-                  ><Refresh /> Recomeçar</button
+            <footer class="order-footer selection-footer"
+              ><div class="selection-primary"
+                ><div class="selection-total"
+                  ><span
+                    >Total · {{ count }}
+                    {{ count === 1 ? "item" : "itens" }}</span
+                  ><strong>{{ currency.format(total) }}</strong></div
+                ><Button
+                  class="confirm-button"
+                  :loading="pendingVisible"
+                  :disabled="pending || !validSelection"
+                  @click="review"
+                  >{{ pending ? "Revisando…" : "Revisar compra" }}</Button
                 ></div
-              ><div class="order-count"
-                ><span>Itens selecionados</span
-                ><strong>{{ count }}</strong></div
-              ><div class="order-total"
-                ><span>Total</span
-                ><strong>{{ currency.format(total) }}</strong></div
-              ><Button
-                class="confirm-button"
-                :loading="pendingVisible"
-                :disabled="pending || !validSelection"
-                @click="review"
-                >{{ pending ? "Revisando…" : "Revisar compra" }}</Button
-              ><button class="cancel-button" :disabled="pending" @click="close"
-                >Cancelar atendimento</button
+              ><div class="selection-actions"
+                ><button
+                  class="cancel-button"
+                  :disabled="pending"
+                  @click="close"
+                  >Cancelar atendimento</button
+                ><button
+                  class="selection-reset"
+                  :disabled="pending || !count"
+                  @click="reset"
+                  ><Refresh /> Limpar seleção</button
+                ></div
               ></footer
             >
           </template>
@@ -636,201 +707,276 @@ onBeforeUnmount(() => {
                 ><strong>{{ currency.format(line.Total) }}</strong></article
               ></div
             >
-            <footer class="order-footer"
-              ><div class="order-count"
-                ><span>Quantidade total</span
-                ><strong>{{ quote.Count }}</strong></div
-              ><div class="order-total"
-                ><span>Total a pagar</span
-                ><strong>{{ currency.format(quote.Total) }}</strong></div
-              ><p class="review-payment"
-                >Pagamento com dinheiro ou saldo bancário.</p
-              ><Button
-                class="confirm-button"
-                :disabled="pending"
-                :loading="pendingVisible"
-                @click="purchase"
-                ><Check v-if="!pending" />{{
-                  pending ? "Processando pagamento…" : "Confirmar e pagar"
-                }}</Button
-              ><button class="cancel-button" :disabled="pending" @click="back"
-                >Voltar ao catálogo</button
+            <footer class="order-footer selection-footer"
+              ><div class="selection-primary"
+                ><div class="selection-total"
+                  ><span
+                    >Total a pagar · {{ quote.Count }}
+                    {{ quote.Count === 1 ? "item" : "itens" }}</span
+                  ><strong>{{ currency.format(quote.Total) }}</strong></div
+                ><Button
+                  class="confirm-button"
+                  :disabled="pending"
+                  :loading="pendingVisible"
+                  @click="purchase"
+                  ><Check v-if="!pending" />{{
+                    pending ? "Processando pagamento…" : "Confirmar e pagar"
+                  }}</Button
+                ></div
+              ><div class="selection-actions"
+                ><button class="cancel-button" :disabled="pending" @click="back"
+                  >Voltar ao catálogo</button
+                ><p class="review-payment"
+                  >Pagamento pelo saldo bancário.</p
+                ></div
               ></footer
             >
           </template>
 
           <template v-else-if="mode === 'stock'">
-            <div class="menu-intro"
-              ><span class="eyebrow">GESTÃO DO ESTABELECIMENTO</span
-              ><h1>Estoque e preços</h1
-              ><p
-                >Abasteça, retire produtos e ajuste os preços de venda.</p
-              ></div
-            >
+            <div class="menu-intro menu-intro--compact">
+              <h1>Estoque e preços</h1>
+            </div>
+            <div class="management-switcher">
+              <div
+                class="management-tabs"
+                role="group"
+                aria-label="Área de gerenciamento"
+              >
+                <button
+                  :aria-pressed="managementTab === 'stock'"
+                  :disabled="pending"
+                  @click="managementTab = 'stock'"
+                  >Estoque</button
+                >
+                <button
+                  :aria-pressed="managementTab === 'prices'"
+                  :disabled="pending"
+                  @click="managementTab = 'prices'"
+                >
+                  Preços <span v-if="changedPrices">{{ changedPrices }}</span>
+                </button>
+              </div>
+              <p>{{
+                managementTab === "stock"
+                  ? "Movimente os itens entre a mochila e o estoque."
+                  : "Ajuste os valores e salve cada produto. Limite de ±15% do padrão."
+              }}</p>
+            </div>
             <CatalogFilters
               v-model:search="search"
               v-model:category="category"
               :categories="categories"
-              :count="filteredProducts.length"
-              :total="products.length"
               :disabled="pending"
               @focus-search="focusSearch"
             />
-            <div ref="productList" class="product-list"
-              ><article
+            <div ref="productList" class="product-list management-list">
+              <article
                 v-for="product in filteredProducts"
                 :key="product.Item"
-                class="stock-row"
-                ><div class="stock-row-heading"
-                  ><div class="product-image"
+                class="management-card"
+              >
+                <div class="stock-row-heading">
+                  <div class="product-image"
                     ><img
                       :src="product.Image"
                       :alt="product.Name"
-                      @error="imageError" /></div
-                  ><div class="product-copy"
-                    ><h2>{{ product.Name }}</h2
-                    ><p
-                      >Disponível:
-                      <strong>{{ available[product.Item] || 0 }}</strong> ·
-                      Mochila:
-                      <strong>{{ inventory[product.Item] || 0 }}</strong></p
-                    ><p
-                      v-if="
-                        (stored[product.Item] || 0) >
-                        (available[product.Item] || 0)
-                      "
-                      class="expired-stock"
-                      >Vencidos ou danificados:
-                      {{
-                        stored[product.Item] - (available[product.Item] || 0)
-                      }}</p
-                    ></div
-                  ></div
-                ><div class="stock-controls"
-                  ><div class="quantity"
-                    ><button
-                      :disabled="
-                        pending || (transferAmounts[product.Item] || 1) <= 1
-                      "
-                      :title="`Diminuir transferência de ${product.Name}`"
-                      @click="transferQuantity(product.Item, -1)"
-                      ><Minus /></button
-                    ><output>{{ transferAmounts[product.Item] || 1 }}</output
-                    ><button
-                      :disabled="
-                        pending ||
-                        (transferAmounts[product.Item] || 1) >= transferLimit
-                      "
-                      :title="`Aumentar transferência de ${product.Name}`"
-                      @click="transferQuantity(product.Item, 1)"
-                      ><Plus /></button></div
-                  ><Button
-                    class="stock-withdraw"
-                    :loading="
-                      pendingVisible &&
-                      activeTransfer === `${product.Item}:Withdraw`
-                    "
-                    :disabled="
-                      pending ||
-                      (stored[product.Item] || 0) <
-                        (transferAmounts[product.Item] || 1)
-                    "
-                    @click="transfer(product.Item, 'Withdraw')"
-                    >{{
-                      pending && activeTransfer === `${product.Item}:Withdraw`
-                        ? "Retirando…"
-                        : "Retirar"
-                    }}</Button
-                  ><Button
-                    class="stock-deposit"
-                    :loading="
-                      pendingVisible &&
-                      activeTransfer === `${product.Item}:Deposit`
-                    "
-                    :disabled="
-                      pending ||
-                      (inventory[product.Item] || 0) <
-                        (transferAmounts[product.Item] || 1)
-                    "
-                    @click="transfer(product.Item, 'Deposit')"
-                    >{{
-                      pending && activeTransfer === `${product.Item}:Deposit`
-                        ? "Abastecendo…"
-                        : "Abastecer"
-                    }}</Button
-                  ></div
-                >
-                <div class="stock-pricing">
-                  <div class="stock-price-heading">
-                    <span
-                      >Preço de venda<strong>{{
-                        currency.format(
-                          priceDrafts[product.Item] ?? product.Price,
-                        )
-                      }}</strong></span
+                      loading="lazy"
+                      @error="imageError"
+                  /></div>
+                  <div class="product-copy">
+                    <h2>{{ product.Name }}</h2>
+                    <p v-if="managementTab === 'prices'"
+                      >Preço atual
+                      <strong>{{ currency.format(product.Price) }}</strong></p
                     >
-                    <span class="stock-price-default"
-                      >Padrão {{ currency.format(product.DefaultPrice)
-                      }}<button
-                        :disabled="
-                          pending ||
-                          (priceDrafts[product.Item] ?? product.Price) ===
-                            product.DefaultPrice
-                        "
-                        :title="`Restaurar preço padrão de ${product.Name}`"
-                        @click="changePrice(product, product.DefaultPrice)"
-                        >Restaurar</button
-                      ></span
+                    <p v-else>{{ product.Item }}</p>
+                  </div>
+                </div>
+                <template v-if="managementTab === 'stock'">
+                  <div class="stock-balances">
+                    <div
+                      ><span>No estoque</span
+                      ><strong>{{ stored[product.Item] || 0 }}</strong></div
+                    >
+                    <div
+                      ><span>Na mochila</span
+                      ><strong>{{ inventory[product.Item] || 0 }}</strong></div
                     >
                   </div>
-                  <div class="stock-price-controls">
-                    <div class="price-stepper quantity">
+                  <p
+                    v-if="
+                      (stored[product.Item] || 0) >
+                      (available[product.Item] || 0)
+                    "
+                    class="stock-damaged"
+                  >
+                    Vencidos ou danificados:
+                    {{ stored[product.Item] - (available[product.Item] || 0) }}.
+                    Não disponíveis para venda.
+                  </p>
+                  <div class="stock-quantity-row">
+                    <span>Quantidade</span>
+                    <div class="stock-quantity">
                       <button
                         :disabled="
-                          pending ||
-                          (priceDrafts[product.Item] ?? product.Price) <=
-                            product.MinPrice
+                          pending || (transferAmounts[product.Item] || 1) <= 1
                         "
-                        :title="`Diminuir preço de ${product.Name}`"
-                        @click="
-                          changePrice(
-                            product,
-                            (priceDrafts[product.Item] ?? product.Price) - 1,
-                          )
+                        :title="`Diminuir 10 unidades de ${product.Name}`"
+                        @click="transferQuantity(product.Item, -10)"
+                        >−10</button
+                      >
+                      <button
+                        :disabled="
+                          pending || (transferAmounts[product.Item] || 1) <= 1
                         "
+                        :title="`Diminuir transferência de ${product.Name}`"
+                        @click="transferQuantity(product.Item, -1)"
                         ><Minus
                       /></button>
-                      <input
-                        type="range"
-                        :min="product.MinPrice"
-                        :max="product.MaxPrice"
-                        :step="1"
-                        :value="priceDrafts[product.Item] ?? product.Price"
-                        :disabled="pending"
-                        :aria-label="`Preço de ${product.Name}`"
-                        :aria-valuetext="
-                          currency.format(
-                            priceDrafts[product.Item] ?? product.Price,
-                          )
-                        "
-                        @input="changePrice(product, $event.target.value)"
-                      />
+                      <output>{{ transferAmounts[product.Item] || 1 }}</output>
                       <button
                         :disabled="
                           pending ||
-                          (priceDrafts[product.Item] ?? product.Price) >=
-                            product.MaxPrice
+                          (transferAmounts[product.Item] || 1) >= transferLimit
                         "
-                        :title="`Aumentar preço de ${product.Name}`"
-                        @click="
-                          changePrice(
-                            product,
-                            (priceDrafts[product.Item] ?? product.Price) + 1,
-                          )
-                        "
+                        :title="`Aumentar transferência de ${product.Name}`"
+                        @click="transferQuantity(product.Item, 1)"
                         ><Plus
                       /></button>
+                      <button
+                        :disabled="
+                          pending ||
+                          (transferAmounts[product.Item] || 1) >= transferLimit
+                        "
+                        :title="`Aumentar 10 unidades de ${product.Name}`"
+                        @click="transferQuantity(product.Item, 10)"
+                        >+10</button
+                      >
                     </div>
+                  </div>
+                  <div class="stock-transfer-actions">
+                    <Button
+                      class="stock-withdraw"
+                      :loading="
+                        pendingVisible &&
+                        activeTransfer === `${product.Item}:Withdraw`
+                      "
+                      :disabled="
+                        pending ||
+                        (stored[product.Item] || 0) <
+                          (transferAmounts[product.Item] || 1)
+                      "
+                      @click="transfer(product.Item, 'Withdraw')"
+                    >
+                      {{
+                        pending && activeTransfer === `${product.Item}:Withdraw`
+                          ? "Retirando…"
+                          : "Retirar para mochila"
+                      }}
+                    </Button>
+                    <Button
+                      class="stock-deposit"
+                      :loading="
+                        pendingVisible &&
+                        activeTransfer === `${product.Item}:Deposit`
+                      "
+                      :disabled="
+                        pending ||
+                        (inventory[product.Item] || 0) <
+                          (transferAmounts[product.Item] || 1)
+                      "
+                      @click="transfer(product.Item, 'Deposit')"
+                    >
+                      {{
+                        pending && activeTransfer === `${product.Item}:Deposit`
+                          ? "Abastecendo…"
+                          : "Abastecer estoque"
+                      }}
+                    </Button>
+                  </div>
+                </template>
+                <div v-else class="stock-pricing">
+                  <div class="stock-price-heading">
+                    <span>Novo preço de venda</span>
+                    <span
+                      v-if="
+                        (priceDrafts[product.Item] ?? product.Price) !==
+                        product.Price
+                      "
+                      class="stock-price-draft"
+                      >Não salvo</span
+                    >
+                  </div>
+                  <div class="stock-price-stepper">
+                    <button
+                      :disabled="
+                        pending ||
+                        (priceDrafts[product.Item] ?? product.Price) <=
+                          product.MinPrice
+                      "
+                      :title="`Diminuir preço de ${product.Name}`"
+                      @click="
+                        changePrice(
+                          product,
+                          (priceDrafts[product.Item] ?? product.Price) - 1,
+                        )
+                      "
+                      ><Minus
+                    /></button>
+                    <output>{{
+                      currency.format(
+                        priceDrafts[product.Item] ?? product.Price,
+                      )
+                    }}</output>
+                    <button
+                      :disabled="
+                        pending ||
+                        (priceDrafts[product.Item] ?? product.Price) >=
+                          product.MaxPrice
+                      "
+                      :title="`Aumentar preço de ${product.Name}`"
+                      @click="
+                        changePrice(
+                          product,
+                          (priceDrafts[product.Item] ?? product.Price) + 1,
+                        )
+                      "
+                      ><Plus
+                    /></button>
+                  </div>
+                  <div
+                    class="stock-price-presets"
+                    role="group"
+                    :aria-label="`Atalhos de preço de ${product.Name}`"
+                  >
+                    <button
+                      v-for="percent in pricePresets"
+                      :key="percent"
+                      :disabled="pending"
+                      :aria-pressed="
+                        (priceDrafts[product.Item] ?? product.Price) ===
+                        pricePreset(product, percent)
+                      "
+                      :title="`${percent === 0 ? 'Preço padrão' : percent + '% do padrão'}: ${currency.format(pricePreset(product, percent))}`"
+                      @click="
+                        changePrice(product, pricePreset(product, percent))
+                      "
+                    >
+                      {{
+                        percent === 0
+                          ? "Padrão"
+                          : `${percent > 0 ? "+" : ""}${percent}%`
+                      }}
+                    </button>
+                  </div>
+                  <div class="stock-price-bottom">
+                    <p class="stock-price-bounds"
+                      >Permitido<br /><strong
+                        >{{ currency.format(product.MinPrice) }} a
+                        {{ currency.format(product.MaxPrice) }}</strong
+                      ></p
+                    >
                     <Button
                       class="stock-deposit stock-price-save"
                       :loading="
@@ -843,56 +989,85 @@ onBeforeUnmount(() => {
                           product.Price
                       "
                       @click="savePrice(product)"
-                      >{{
+                    >
+                      {{
                         pending && activeTransfer === `${product.Item}:Price`
                           ? "Salvando…"
                           : "Salvar preço"
-                      }}</Button
-                    >
+                      }}
+                    </Button>
                   </div>
-                  <p class="stock-price-bounds"
-                    >{{ currency.format(product.MinPrice) }} a
-                    {{ currency.format(product.MaxPrice) }} · até 15% do
-                    padrão</p
-                  >
-                </div> </article
-              ><div v-if="!products.length" class="empty-menu"
+                </div>
+              </article>
+              <div v-if="!products.length" class="empty-menu"
                 ><p>Não há produtos neste catálogo.</p></div
-              ><div v-else-if="!filteredProducts.length" class="empty-menu"
-                ><Search /><h2>Nenhum produto encontrado</h2
-                ><p>Tente outro nome, índice ou chave.</p
-                ><button class="filter-reset" @click="clearFilters"
+              >
+              <div v-else-if="!filteredProducts.length" class="empty-menu">
+                <Search /><h2>Nenhum produto encontrado</h2
+                ><p>Tente outro nome, índice ou chave.</p>
+                <button class="filter-reset" @click="clearFilters"
                   >Limpar filtros</button
-                ></div
-              ></div
-            >
-            <footer class="order-footer"
-              ><p class="review-payment"
-                >Os itens mantêm a validade e os dados originais.</p
-              ><button class="cancel-button" :disabled="pending" @click="close"
-                >Encerrar gestão de estoque</button
-              ></footer
-            >
+                >
+              </div>
+            </div>
+            <footer class="management-footer">
+              <span>{{
+                managementTab === "stock"
+                  ? "Os itens mantêm validade e dados originais."
+                  : changedPrices
+                    ? changedPrices === 1
+                      ? "1 produto com preço não salvo."
+                      : `${changedPrices} produtos com preços não salvos.`
+                    : "Preços salvos são aplicados às novas compras."
+              }}</span>
+              <button class="cancel-button" :disabled="pending" @click="close"
+                >Encerrar gestão</button
+              >
+            </footer>
           </template>
 
-          <div v-else-if="mode === 'success'" class="result-screen"
-            ><div class="result-icon"><Check /></div
-            ><span class="eyebrow">ATENDIMENTO FINALIZADO</span
-            ><h1>{{ receipt.Title || "Compra finalizada." }}</h1
-            ><p>{{ receipt.Message }}</p
-            ><div class="receipt"
-              ><div
-                ><span>Itens</span><strong>{{ receipt.Count }}</strong></div
-              ><div
-                ><span>Total pago</span
-                ><strong>{{ currency.format(receipt.Total) }}</strong></div
-              ></div
-            ><Button class="confirm-button" @click="close"
-              >Concluir atendimento <Check /></Button
-            ><span class="result-footnote"
-              >Obrigado pela preferência.</span
-            ></div
-          >
+          <div v-else-if="mode === 'success'" class="completion-screen">
+            <div class="completion-content">
+              <div class="completion-heading">
+                <div class="completion-icon"><Check /></div>
+                <span class="eyebrow">ATENDIMENTO FINALIZADO</span>
+                <h1>{{ receipt.Title || "Compra finalizada." }}</h1>
+                <p>{{ receipt.Message }}</p>
+              </div>
+              <div class="completion-receipt">
+                <span class="eyebrow">RESUMO DA COMPRA</span>
+                <div class="completion-amount">
+                  <span>Total pago</span>
+                  <strong>{{ currency.format(receipt.Total) }}</strong>
+                </div>
+                <div class="completion-details">
+                  <div
+                    ><span>Itens recebidos</span
+                    ><strong>{{ receipt.Count }}</strong></div
+                  >
+                  <div
+                    ><span>Pagamento</span><strong>Saldo bancário</strong></div
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="completion-actions">
+              <Button class="confirm-button" @click="close"
+                >Concluir atendimento</Button
+              >
+              <p>Obrigado pela preferência.</p>
+              <div class="completion-closing">
+                <span
+                  >Encerrando automaticamente em {{ receiptRemaining }}s</span
+                >
+                <div class="completion-countdown">
+                  <span
+                    :style="{ animationDuration: `${receiptDuration}s` }"
+                  ></span>
+                </div>
+              </div>
+            </div>
+          </div>
           <div
             v-else-if="booting"
             class="boot-screen"

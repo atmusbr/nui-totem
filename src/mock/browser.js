@@ -18,27 +18,61 @@ if (import.meta.env.DEV && isBrowser()) {
     window.GetParentResourceName = () => "totem";
   }
 
-  const FOOD = { hamburger: 850, hotdog: 800, fries: 650, water: 350 };
-  const MECHANIC = { toolbox: 1500, tyres: 1000 };
+  const FOOD = {};
+  const DEMO_ITEMS = [
+    ["hamburger", 850, "Hambúrguer", "Lanches"],
+    ["hamburger2", 950, "Hambúrguer Artesanal", "Lanches"],
+    ["hamburger3", 900, "Hambúrguer Vegetariano", "Lanches"],
+    ["hotdog", 800, "Cachorro-Quente", "Lanches"],
+    ["sandwich", 650, "Sanduíche", "Lanches"],
+    ["fries", 650, "Fritas", "Acompanhamentos"],
+    ["chickenfries", 750, "Frango Frito", "Acompanhamentos"],
+    ["pizzamozzarella", 1200, "Pizza de Muçarela", "Pizzas"],
+    ["pizzabanana", 1250, "Pizza de Banana", "Pizzas"],
+    ["pizzachocolate", 1300, "Pizza de Chocolate", "Pizzas"],
+    ["sushi", 1100, "Sushi", "Cozinha oriental"],
+    ["nigirizushi", 1150, "Nigirizushi", "Cozinha oriental"],
+    ["ramen", 1000, "Ramen", "Cozinha oriental"],
+    ["tacos", 800, "Tacos", "Mexicana"],
+    ["cupcake", 450, "Cupcake", "Sobremesas"],
+    ["donut", 350, "Rosquinha", "Sobremesas"],
+    ["cookies", 400, "Cookies", "Sobremesas"],
+    ["chocolate", 300, "Chocolate", "Sobremesas"],
+    ["water", 350, "Garrafa de Água", "Águas"],
+    ["coconutwater", 400, "Água de Coco", "Águas"],
+    ["passionjuice", 500, "Suco de Maracujá", "Sucos"],
+    ["orangejuice", 500, "Suco de Laranja", "Sucos"],
+    ["applejuice", 500, "Suco de Maçã", "Sucos"],
+    ["grapejuice", 500, "Suco de Uva", "Sucos"],
+    ["strawberryjuice", 550, "Suco de Morango", "Sucos"],
+    ["cola", 450, "Cola", "Refrigerantes"],
+    ["soda", 450, "Sprunk", "Refrigerantes"],
+    ["coffeecup", 300, "Copo de Café", "Cafés"],
+    ["coffeemilk", 400, "Café com Leite", "Cafés"],
+    ["cappuccino", 550, "Cappuccino", "Cafés"],
+    ["milkshake", 650, "Milk-shake", "Milk-shakes"],
+    ["milkshakeacai", 700, "Milk-shake de Açaí", "Milk-shakes"],
+    ["absolut", 1200, "Vodka", "Alcoólicas"],
+    ["tequila", 1250, "Tequila", "Alcoólicas"],
+  ];
+  const MECHANIC = {
+    advtoolbox: 750,
+    toolbox: 250,
+    tyres: 250,
+    WEAPON_WRENCH: 978,
+  };
   const FALLBACK_ITEMS = {
-    hamburger: {
-      Name: "Hambúrguer",
-      Index: "hamburger",
-      Category: "Consumível",
-      Max: 2,
+    advtoolbox: {
+      Name: "Conjunto de Ferramentas Mestre",
+      Index: "advtoolbox",
+      Category: "Ferramentas",
+      Max: 10,
     },
-    hotdog: {
-      Name: "Cachorro-Quente",
-      Index: "hotdog",
-      Category: "Consumível",
-      Max: 2,
-    },
-    fries: { Name: "Fritas", Index: "fries", Category: "Consumível", Max: 10 },
-    water: {
-      Name: "Garrafa de Água",
-      Index: "water",
-      Category: "Consumível",
-      Max: 2,
+    WEAPON_WRENCH: {
+      Name: "Chave Inglesa",
+      Index: "WEAPON_WRENCH",
+      Category: "Ferramentas",
+      Max: 10,
     },
     toolbox: {
       Name: "Caixa de ferramentas",
@@ -48,6 +82,11 @@ if (import.meta.env.DEV && isBrowser()) {
     },
     tyres: { Name: "Pneu", Index: "tyres", Category: "Peças", Max: 10 },
   };
+  for (const [Item, Price, Name, Category] of DEMO_ITEMS) {
+    FOOD[Item] = Price;
+    FALLBACK_ITEMS[Item] = { Name, Index: Item, Category, Max: 10 };
+  }
+  const DEMO_CATEGORIES = [...new Set(DEMO_ITEMS.map((item) => item[3]))];
   const LONG_ITEMS = {};
   for (let index = 0; index < 30; index += 1) {
     const item = `test_${index}`;
@@ -56,12 +95,7 @@ if (import.meta.env.DEV && isBrowser()) {
       Index: Object.keys(FOOD)[index % 4],
       Description: "Descrição do catálogo central de itens.",
       Max: 10,
-      Category:
-        index % 3 === 0
-          ? "Ferramentas"
-          : index % 3 === 1
-            ? "Consumível"
-            : "Peças",
+      Category: DEMO_CATEGORIES[index % DEMO_CATEGORIES.length],
     };
     LONG_ITEMS[item] = 9999999;
   }
@@ -86,17 +120,29 @@ if (import.meta.env.DEV && isBrowser()) {
         managed ? (prices[item] ?? base) : base,
       ]),
     );
-  let managed = ["stock", "manage", "sold-out", "burgershot"].includes(
+  let managed = ["stock", "manage", "sold-out", "burgershot", "staff"].includes(
     scenario,
   );
   let available =
     scenario === "sold-out"
       ? {}
-      : { hamburger: 2, hotdog: 1, fries: 15, water: 2 };
+      : Object.fromEntries(
+          Object.keys(defaultProducts).map((item, index) => [
+            item,
+            index % 7 === 6 ? 0 : 5 + index,
+          ]),
+        );
   let stored = { ...available };
-  let inventory = { hamburger: 2, hotdog: 2, fries: 5, water: 2 };
+  let inventory = Object.fromEntries(
+    Object.keys(defaultProducts).map((item) => [item, 20]),
+  );
+  let bank = 1000000000;
+  let groupBank = 1875400;
+  const transactions = [];
   let quote = null;
   let completed = false;
+  let staffInService = scenario === "staff" ? 2 : 0;
+  let managerInService = false;
   let purchaseFailure = scenario === "failure";
   let latency = parameters.has("latency")
     ? Math.max(0, Number(parameters.get("latency")) || 0)
@@ -132,14 +178,24 @@ if (import.meta.env.DEV && isBrowser()) {
       Name: businessName,
       Subtitle: "Escolha seus produtos aqui.",
       Occupied: occupied,
+      Unavailable: managed && staffInService > 0,
     });
   };
   const open = (overrides = {}) => {
+    const nextMode = overrides.Mode || "Customer";
+    if (managed && nextMode !== "Stock" && staffInService > 0) {
+      idle();
+      return;
+    }
+    if (nextMode === "Stock" && !managerInService) {
+      idle();
+      return;
+    }
     session = `Demo:${++sequence}`;
     quote = null;
     completed = false;
     products = overrides.Items ?? defaultProducts;
-    mode = overrides.Mode || "Customer";
+    mode = nextMode;
     if (parameters.get("surface") === "input")
       send("Input", { Instance: instance, Session: session });
     else send("Open", catalog(overrides));
@@ -161,6 +217,14 @@ if (import.meta.env.DEV && isBrowser()) {
     themeCache.main ||= "#5865f2";
     themeCache.mainText ||= "#ffffff";
     themeCache.items = { ...FALLBACK_ITEMS, ...themeCache.items };
+    // Categorias da demonstração ficam estáveis mesmo com um tema central antigo.
+    for (const [item, definition] of Object.entries(FALLBACK_ITEMS)) {
+      themeCache.items[item] = {
+        ...definition,
+        ...themeCache.items[item],
+        Category: definition.Category,
+      };
+    }
     if (scenario === "grayscale") {
       themeCache.main = "#999999";
       themeCache.scripts = {
@@ -277,8 +341,8 @@ if (import.meta.env.DEV && isBrowser()) {
           notice("Os preços mudaram. Revise a compra novamente.");
           return false;
         }
-        if (purchaseFailure) {
-          notice("Saldo insuficiente para concluir a compra.");
+        if (purchaseFailure || bank < quote.Total) {
+          notice("Saldo bancário insuficiente para concluir a compra.");
           return false;
         }
         if (
@@ -295,6 +359,16 @@ if (import.meta.env.DEV && isBrowser()) {
             stored[line.Item] -= line.Amount;
             inventory[line.Item] = (inventory[line.Item] || 0) + line.Amount;
           }
+        bank -= quote.Total;
+        if (managed) {
+          groupBank += quote.Total;
+          transactions.unshift({
+            Type: "Totem",
+            Value: quote.Total,
+            Date: Math.floor(Date.now() / 1000),
+            Player: { Passport: 1001, Name: "Cliente de demonstração" },
+          });
+        }
         const result = {
           Title: "Compra finalizada.",
           Message: "Seus produtos foram entregues na mochila.",
@@ -314,6 +388,7 @@ if (import.meta.env.DEV && isBrowser()) {
           body.Session !== token ||
           session !== token ||
           mode !== "Stock" ||
+          !managerInService ||
           !managed
         )
           return false;
@@ -341,7 +416,8 @@ if (import.meta.env.DEV && isBrowser()) {
           !token ||
           token !== session ||
           body.Session !== token ||
-          mode !== "Stock"
+          mode !== "Stock" ||
+          !managerInService
         )
           return false;
         const { Item, Amount, Operation } = body;
@@ -426,7 +502,25 @@ if (import.meta.env.DEV && isBrowser()) {
     },
     stock: (overrides = {}) => {
       managed = true;
+      managerInService = true;
+      staffInService = Math.max(1, staffInService);
       open({ ...overrides, Mode: "Stock" });
+    },
+    service: (count = 1) => {
+      staffInService = Math.max(managerInService ? 1 : 0, Number(count) || 0);
+      if (
+        managed &&
+        (mode !== "Stock" || !session) &&
+        !completed &&
+        (staffInService > 0 || !session)
+      )
+        idle();
+    },
+    duty: (active = true) => {
+      if (managerInService !== active)
+        staffInService = Math.max(0, staffInService + (active ? 1 : -1));
+      managerInService = active;
+      if (managed && !completed) idle();
     },
     occupied: () => idle(true),
     empty: () => open({ Items: {} }),
@@ -435,6 +529,15 @@ if (import.meta.env.DEV && isBrowser()) {
     failure: (enabled = true) => {
       purchaseFailure = enabled;
     },
+    bank: (value) => {
+      if (Number.isFinite(value) && value >= 0) bank = value;
+      return bank;
+    },
+    finances: () => ({
+      Bank: bank,
+      GroupBank: groupBank,
+      Historical: transactions.map((entry) => ({ ...entry })),
+    }),
     latency: (milliseconds = 1500) => {
       latency = Math.max(0, Number(milliseconds) || 0);
     },
@@ -456,9 +559,13 @@ if (import.meta.env.DEV && isBrowser()) {
         "  nui.close()                    // encerra e volta ao Idle",
         "  nui.idle() / nui.occupied()     // disponível ou ocupado",
         "  nui.stock()                    // gestão de estoque",
+        "  nui.service(2) / nui.service(0) // funcionários em serviço; bloqueia/libera compras",
+        "  nui.duty(false)                // sai de serviço e encerra a gestão",
         "  nui.empty() / nui.long()        // catálogo vazio ou extenso",
         "  nui.invalid()                  // payload inválido",
         "  nui.failure(true)              // falha de pagamento; false restaura",
+        "  nui.bank(0)                    // define o saldo bancário do comprador",
+        "  nui.finances()                 // saldos e vendas do grupo na demonstração",
         "  nui.latency(1500)              // demora dos próximos callbacks; 0 testa respostas rápidas",
         "  nui.send('Idle', { Name: 'Burgershot' }) // evento customizado",
         "  nui.message(Action, Payload)   // alias de nui.send",

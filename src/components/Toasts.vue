@@ -1,8 +1,13 @@
 <script setup>
+import { computed } from "vue";
 import { toasts } from "@stores/notifications";
 import Warning from "@icons/Warning.vue";
 import Check from "@icons/Check.vue";
 import Close from "@icons/Close.vue";
+const props = defineProps({ compact: Boolean });
+const visibleToasts = computed(() =>
+  props.compact ? toasts.slice(-1) : toasts,
+);
 </script>
 
 <template>
@@ -12,9 +17,10 @@ import Close from "@icons/Close.vue";
     aria-live="polite"
     aria-relevant="additions"
     class="kiosk-toasts absolute top-6 left-1/2 -translate-x-1/2 flex flex-col items-center gap-4 z-[9999] pointer-events-none"
+    :class="{ 'is-compact': compact }"
   >
     <li
-      v-for="toast in toasts"
+      v-for="toast in visibleToasts"
       :key="toast.id"
       class="flex items-center gap-4 bg-from/80 px-4 pt-4 pb-5 rounded-md w-96 min-w-96 max-w-96 relative overflow-hidden"
     >

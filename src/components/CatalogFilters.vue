@@ -1,17 +1,64 @@
 <script setup>
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import ChevronRight from "@icons/ChevronRight.vue";
 import Search from "@icons/Search.vue";
 import isBrowser from "@utils/isBrowser";
 
-defineProps({
+const props = defineProps({
   search: String,
   category: String,
   categories: Array,
-  count: Number,
-  total: Number,
   disabled: Boolean,
 });
 const emit = defineEmits(["update:search", "update:category", "focus-search"]);
 const browser = isBrowser() && !window.location.hostname.startsWith("cfx-nui-");
+const carousel = ref(null);
+const track = ref(null);
+const overflow = ref(false);
+const previous = ref(false);
+const next = ref(false);
+let observer;
+
+function updateNavigation() {
+  if (!track.value || !carousel.value) return;
+  const { scrollLeft, scrollWidth, clientWidth } = track.value;
+  overflow.value = scrollWidth > carousel.value.clientWidth + 1;
+  previous.value = scrollLeft > 1;
+  next.value = scrollLeft + clientWidth < scrollWidth - 1;
+}
+
+function scrollCategories(direction) {
+  track.value?.scrollBy({
+    left: direction * track.value.clientWidth * 0.75,
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "instant"
+      : "smooth",
+  });
+}
+
+function wheelCategories(event) {
+  if (props.disabled || !overflow.value) return;
+  event.preventDefault();
+  track.value.scrollLeft += event.deltaY || event.deltaX;
+}
+
+async function revealCategory() {
+  await nextTick();
+  updateNavigation();
+  track.value?.querySelector('[aria-pressed="true"]')?.scrollIntoView({
+    block: "nearest",
+    inline: "nearest",
+  });
+}
+
+watch(() => [props.category, props.categories], revealCategory);
+onMounted(() => {
+  observer = new ResizeObserver(updateNavigation);
+  observer.observe(carousel.value);
+  observer.observe(track.value);
+  revealCategory();
+});
+onBeforeUnmount(() => observer?.disconnect());
 </script>
 
 <template>
@@ -37,29 +84,51 @@ const browser = isBrowser() && !window.location.hostname.startsWith("cfx-nui-");
         >Limpar</button
       >
     </div>
-    <div
-      class="category-options"
-      role="group"
-      aria-label="Categorias de produtos"
-    >
-      <button
-        :aria-pressed="category === 'all'"
-        :disabled="disabled"
-        @click="emit('update:category', 'all')"
-        >Todos <span>{{ total }}</span></button
+    <div ref="carousel" class="category-carousel">
+      <div
+        v-if="overflow && previous"
+        class="category-edge category-edge--previous"
       >
-      <button
-        v-for="option in categories"
-        :key="option.Name"
-        :aria-pressed="category === option.Name"
-        :disabled="disabled"
-        @click="emit('update:category', option.Name)"
-        >{{ option.Name }} <span>{{ option.Count }}</span></button
+        <button
+          class="category-arrow category-arrow--previous"
+          title="Categorias anteriores"
+          :disabled="disabled"
+          @click="scrollCategories(-1)"
+          ><ChevronRight
+        /></button>
+      </div>
+      <div
+        ref="track"
+        class="category-options"
+        role="group"
+        aria-label="Categorias de produtos"
+        @scroll="updateNavigation"
+        @wheel="wheelCategories"
       >
+        <button
+          :aria-pressed="category === 'all'"
+          :disabled="disabled"
+          @click="emit('update:category', 'all')"
+          >Todos</button
+        >
+        <button
+          v-for="option in categories"
+          :key="option.Name"
+          :aria-pressed="category === option.Name"
+          :disabled="disabled"
+          @click="emit('update:category', option.Name)"
+          >{{ option.Name }}</button
+        >
+      </div>
+      <div v-if="overflow && next" class="category-edge category-edge--next">
+        <button
+          class="category-arrow"
+          title="Próximas categorias"
+          :disabled="disabled"
+          @click="scrollCategories(1)"
+          ><ChevronRight
+        /></button>
+      </div>
     </div>
-    <span class="filter-count" role="status"
-      >{{ count }} {{ count === 1 ? "produto" : "produtos"
-      }}{{ count !== total ? ` de ${total}` : "" }}</span
-    >
   </div>
 </template>
